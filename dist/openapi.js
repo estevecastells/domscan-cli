@@ -1,0 +1,70 @@
+import { ensureTrailingSlash, normalizeLookupToken, toKebabCase } from './strings.js';
+const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+export async function fetchOpenApiSpec(baseUrl, fetchImpl) {
+    const specUrl = new URL('v1/openapi.json', ensureTrailingSlash(baseUrl));
+    const response = await fetchImpl(specUrl, {
+        headers: {
+            accept: 'application/json',
+        },
+    });
+    if (!response.ok) {
+        throw new Error(`Failed to fetch OpenAPI spec from ${specUrl} (${response.status} ${response.statusText})`);
+    }
+    const spec = (await response.json());
+    if (!spec || typeof spec !== 'object' || !spec.paths || typeof spec.paths !== 'object') {
+        throw new Error(`OpenAPI spec from ${specUrl} is missing a valid "paths" object`);
+    }
+    return spec;
+}
+export function buildOperationIndex(spec) {
+    const operations = [];
+    const byLookup = new Map();
+    for (const [path, pathItem] of Object.entries(spec.paths)) {
+        for (const method of HTTP_METHODS) {
+            const operation = pathItem[method.toLowerCase()];
+            if (!operation) {
+                continue;
+            }
+            if (!operation.operationId) {
+                throw new Error(`OpenAPI operation ${method} ${path} is missing operationId`);
+            }
+            const descriptor = {
+                operationId: operation.operationId,
+                command: toKebabCase(operation.operationId),
+                method,
+                path,
+                summary: operation.summary,
+                description: operation.description,
+                parameters: operation.parameters ?? [],
+                requestBodySchema: operation.requestBody?.content?.['application/json']?.schema,
+                requestBodyRequired: Boolean(operation.requestBody?.required),
+                requiresAuth: !Array.isArray(operation.security)
+                    ? Array.isArray(spec.security) && spec.security.length > 0
+                    : operation.security.length > 0,
+            };
+            operations.push(descriptor);
+            for (const alias of buildAliases(descriptor)) {
+                const key = normalizeLookupToken(alias);
+                const existing = byLookup.get(key);
+                if (existing && existing.operationId !== descriptor.operationId) {
+                    throw new Error(`Duplicate CLI alias "${alias}" for ${existing.operationId} and ${descriptor.operationId}`);
+                }
+                byLookup.set(key, descriptor);
+            }
+        }
+    }
+    operations.sort((left, right) => left.command.localeCompare(right.command));
+    return { operations, byLookup };
+}
+export function findOperation(index, lookup) {
+    return index.byLookup.get(normalizeLookupToken(lookup));
+}
+function buildAliases(operation) {
+    return [
+        operation.operationId,
+        operation.command,
+        `${operation.method}:${operation.path}`,
+        `${operation.method} ${operation.path}`,
+    ];
+}
+//# sourceMappingURL=openapi.js.map

@@ -1,0 +1,39 @@
+{
+  "name": "domscan-cli",
+  "version": "0.1.0",
+  "description": "Official CLI for the DomScan API",
+  "type": "module",
+  "bin": {
+    "domscan": "dist/bin/domscan.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "keywords": [
+    "domscan",
+    "domain",
+    "dns",
+    "whois",
+    "rdap",
+    "cli"
+  ],
+  "homepage": "https://domscan.net",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.18"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "clean": "rm -rf dist",
+    "build": "tsc -p tsconfig.json",
+    "prepublishOnly": "npm run clean && npm run build",
+    "pack": "npm pack"
+  },
+  "devDependencies": {
+    "@types/node": "^24.7.2",
+    "typescript": "^5.4.0"
+  }
+}

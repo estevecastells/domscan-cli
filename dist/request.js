@@ -1,0 +1,324 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { FLAG_NEGATED, FLAG_PRESENT, GLOBAL_FLAG_NAMES, getFlagValues, getLastFlagValue } from './args.js';
+import { normalizeLookupToken } from './strings.js';
+export function buildOperationRequest(operation, flags, options, runtime) {
+    const usedFlags = new Set();
+    let path = operation.path;
+    for (const parameter of operation.parameters.filter((item) => item.in === 'path')) {
+        const value = getFieldValue(parameter.name, flags, usedFlags, parameter.schema, runtime.cwd());
+        if (value === undefined || value === null || value === '') {
+            throw new Error(`Missing required path parameter --${toFlagName(parameter.name)}`);
+        }
+        path = path.replace(`{${parameter.name}}`, encodeURIComponent(String(value)));
+    }
+    const url = new URL(path, options.baseUrl);
+    for (const parameter of operation.parameters.filter((item) => item.in === 'query')) {
+        const value = getFieldValue(parameter.name, flags, usedFlags, parameter.schema, runtime.cwd());
+        if (value === undefined) {
+            if (parameter.required) {
+                throw new Error(`Missing required query parameter --${toFlagName(parameter.name)}`);
+            }
+            continue;
+        }
+        url.searchParams.set(parameter.name, serializeQueryValue(value));
+    }
+    const requestInit = {
+        method: operation.method,
+        headers: new Headers(options.headers),
+    };
+    const bodyOverride = getLastFlagValue(flags, 'body');
+    const bodyFile = getLastFlagValue(flags, 'body-file');
+    if (bodyOverride && bodyFile) {
+        throw new Error('Use either --body or --body-file, not both');
+    }
+    const bodyProperties = operation.requestBodySchema?.properties ?? {};
+    const requiredBodyFields = new Set(operation.requestBodySchema?.required ?? []);
+    if (bodyOverride || bodyFile) {
+        const raw = readBodyOverride(bodyOverride ?? `@${bodyFile}`, runtime.cwd());
+        const parsed = parseJson(raw, '--body');
+        requestInit.body = JSON.stringify(parsed);
+        requestInit.headers.set('content-type', 'application/json');
+    }
+    else if (Object.keys(bodyProperties).length > 0) {
+        const body = {};
+        for (const [name, schema] of Object.entries(bodyProperties)) {
+            const value = getFieldValue(name, flags, usedFlags, schema, runtime.cwd());
+            if (value !== undefined) {
+                body[name] = value;
+            }
+        }
+        for (const requiredField of requiredBodyFields) {
+            if (!(requiredField in body)) {
+                throw new Error(`Missing required JSON body field --${toFlagName(requiredField)}`);
+            }
+        }
+        if (Object.keys(body).length > 0 || operation.requestBodyRequired) {
+            requestInit.body = JSON.stringify(body);
+            requestInit.headers.set('content-type', 'application/json');
+        }
+    }
+    assertNoUnknownFlags(flags, usedFlags, ['body', 'body-file']);
+    return {
+        url: url.toString(),
+        init: requestInit,
+    };
+}
+export function buildGenericRequest(pathOrUrl, flags, options, runtime) {
+    const usedFlags = new Set();
+    const url = looksLikeUrl(pathOrUrl) ? new URL(pathOrUrl) : new URL(pathOrUrl, options.baseUrl);
+    const queryPairs = getFlagValues(flags, 'query');
+    for (const pair of queryPairs) {
+        usedFlags.add('query');
+        const [name, value] = parsePair(pair, '--query');
+        url.searchParams.set(name, value);
+    }
+    const bodyOverride = getLastFlagValue(flags, 'body');
+    const bodyFile = getLastFlagValue(flags, 'body-file');
+    const dataPairs = getFlagValues(flags, 'data');
+    if ((bodyOverride || bodyFile) && dataPairs.length > 0) {
+        throw new Error('Use either --body/--body-file or --data, not both');
+    }
+    const methodFlag = getLastFlagValue(flags, 'method');
+    if (methodFlag) {
+        usedFlags.add('method');
+    }
+    let method = methodFlag?.toUpperCase();
+    if (!method) {
+        method = bodyOverride || bodyFile || dataPairs.length > 0 ? 'POST' : 'GET';
+    }
+    const requestInit = {
+        method,
+        headers: new Headers(options.headers),
+    };
+    if (bodyOverride || bodyFile) {
+        const raw = readBodyOverride(bodyOverride ?? `@${bodyFile}`, runtime.cwd());
+        requestInit.body = JSON.stringify(parseJson(raw, '--body'));
+        requestInit.headers.set('content-type', 'application/json');
+    }
+    else if (dataPairs.length > 0) {
+        usedFlags.add('data');
+        const body = {};
+        for (const pair of dataPairs) {
+            const [name, rawValue] = parsePair(pair, '--data');
+            body[name] = parseLooseValue(rawValue, runtime.cwd());
+        }
+        requestInit.body = JSON.stringify(body);
+        requestInit.headers.set('content-type', 'application/json');
+    }
+    assertNoUnknownFlags(flags, usedFlags, ['query', 'method', 'body', 'body-file', 'data']);
+    return {
+        url: url.toString(),
+        init: requestInit,
+    };
+}
+export function hasAuthHeader(headers) {
+    return headers.has('authorization') || headers.has('x-api-key');
+}
+function getFieldValue(name, flags, usedFlags, schema, cwd) {
+    const matches = collectMatchingFlags(name, flags, usedFlags);
+    if (matches.length === 0) {
+        return undefined;
+    }
+    return coerceValue(matches, schema, `--${toFlagName(name)}`, cwd);
+}
+function collectMatchingFlags(name, flags, usedFlags) {
+    const normalized = normalizeLookupToken(name);
+    const values = [];
+    for (const [flagName, flagValues] of flags.entries()) {
+        if (normalizeLookupToken(flagName) === normalized) {
+            usedFlags.add(flagName);
+            values.push(...flagValues);
+        }
+    }
+    return values;
+}
+function coerceValue(values, schema, label, cwd) {
+    const targetType = schema?.type ?? (schema?.properties ? 'object' : 'string');
+    if (targetType === 'array') {
+        const items = schema?.items;
+        return values.flatMap((value) => expandArrayValue(value, items, label, cwd));
+    }
+    if (targetType === 'object') {
+        if (values.length !== 1) {
+            throw new Error(`${label} expects a single JSON object value`);
+        }
+        const raw = readMaybeFile(values[0], cwd);
+        const parsed = parseJson(raw, label);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            throw new Error(`${label} must be a JSON object`);
+        }
+        return parsed;
+    }
+    const value = values[values.length - 1];
+    return coerceScalar(value, targetType, schema, label);
+}
+function expandArrayValue(value, items, label, cwd) {
+    if (value === FLAG_PRESENT || value === FLAG_NEGATED) {
+        throw new Error(`${label} expects one or more values`);
+    }
+    const raw = readMaybeFile(value, cwd);
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('[')) {
+        const parsed = parseJson(raw, label);
+        if (!Array.isArray(parsed)) {
+            throw new Error(`${label} must be a JSON array`);
+        }
+        return parsed.map((entry) => coerceParsedValue(entry, items, label));
+    }
+    return raw
+        .split(',')
+        .map((entry) => entry.trim())
+        .filter(Boolean)
+        .map((entry) => coerceScalar(entry, items?.type ?? 'string', items, label));
+}
+function coerceParsedValue(value, schema, label) {
+    if (schema?.type === 'number' || schema?.type === 'integer') {
+        if (typeof value !== 'number') {
+            throw new Error(`${label} array entries must be numbers`);
+        }
+        return value;
+    }
+    if (schema?.type === 'boolean') {
+        if (typeof value !== 'boolean') {
+            throw new Error(`${label} array entries must be booleans`);
+        }
+        return value;
+    }
+    if (schema?.type === 'object') {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) {
+            throw new Error(`${label} array entries must be objects`);
+        }
+        return value;
+    }
+    return String(value);
+}
+function coerceScalar(value, targetType, schema, label) {
+    if ((value === FLAG_PRESENT || value === FLAG_NEGATED) && targetType !== 'boolean') {
+        throw new Error(`${label} expects a value`);
+    }
+    switch (targetType) {
+        case 'boolean': {
+            const parsed = parseBooleanValue(value, label);
+            validateEnum(parsed, schema, label);
+            return parsed;
+        }
+        case 'integer': {
+            const parsed = Number.parseInt(value, 10);
+            if (Number.isNaN(parsed)) {
+                throw new Error(`${label} must be an integer`);
+            }
+            validateEnum(parsed, schema, label);
+            return parsed;
+        }
+        case 'number': {
+            const parsed = Number(value);
+            if (Number.isNaN(parsed)) {
+                throw new Error(`${label} must be a number`);
+            }
+            validateEnum(parsed, schema, label);
+            return parsed;
+        }
+        default: {
+            validateEnum(value, schema, label);
+            return value;
+        }
+    }
+}
+function parseBooleanValue(value, label) {
+    if (value === FLAG_PRESENT) {
+        return true;
+    }
+    if (value === FLAG_NEGATED) {
+        return false;
+    }
+    const normalized = value.toLowerCase();
+    if (['true', '1', 'yes', 'y', 'on'].includes(normalized)) {
+        return true;
+    }
+    if (['false', '0', 'no', 'n', 'off'].includes(normalized)) {
+        return false;
+    }
+    throw new Error(`${label} must be a boolean`);
+}
+function validateEnum(value, schema, label) {
+    if (!schema?.enum?.length) {
+        return;
+    }
+    if (!schema.enum.includes(String(value))) {
+        throw new Error(`${label} must be one of: ${schema.enum.join(', ')}`);
+    }
+}
+function parseLooseValue(value, cwd) {
+    const raw = readMaybeFile(value, cwd).trim();
+    if (raw.startsWith('{') || raw.startsWith('[')) {
+        return parseJson(raw, '--data');
+    }
+    if (raw === 'true') {
+        return true;
+    }
+    if (raw === 'false') {
+        return false;
+    }
+    if (/^-?\d+$/.test(raw)) {
+        return Number.parseInt(raw, 10);
+    }
+    if (/^-?\d+\.\d+$/.test(raw)) {
+        return Number(raw);
+    }
+    return raw;
+}
+function parseJson(raw, label) {
+    try {
+        return JSON.parse(raw);
+    }
+    catch (error) {
+        const message = error instanceof Error ? error.message : 'Unknown JSON parse error';
+        throw new Error(`${label} must contain valid JSON: ${message}`);
+    }
+}
+function readBodyOverride(rawValue, cwd) {
+    return readMaybeFile(rawValue, cwd);
+}
+function readMaybeFile(rawValue, cwd) {
+    if (!rawValue.startsWith('@')) {
+        return rawValue;
+    }
+    const filePath = resolve(cwd, rawValue.slice(1));
+    return readFileSync(filePath, 'utf8');
+}
+function serializeQueryValue(value) {
+    if (Array.isArray(value)) {
+        return value.join(',');
+    }
+    return String(value);
+}
+function parsePair(raw, flagName) {
+    const separator = raw.indexOf('=');
+    if (separator === -1) {
+        throw new Error(`${flagName} expects name=value`);
+    }
+    const name = raw.slice(0, separator).trim();
+    const value = raw.slice(separator + 1);
+    if (!name) {
+        throw new Error(`${flagName} expects a non-empty name`);
+    }
+    return [name, value];
+}
+function assertNoUnknownFlags(flags, usedFlags, commandSpecificFlags) {
+    const allowed = new Set([...GLOBAL_FLAG_NAMES, ...commandSpecificFlags]);
+    const unknown = [...flags.keys()].filter((flag) => !usedFlags.has(flag) && !allowed.has(flag));
+    if (unknown.length > 0) {
+        throw new Error(`Unknown option(s): ${unknown.map((flag) => `--${flag}`).join(', ')}`);
+    }
+}
+function toFlagName(value) {
+    return value
+        .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
+        .replace(/_/g, '-')
+        .toLowerCase();
+}
+function looksLikeUrl(value) {
+    return /^https?:\/\//.test(value);
+}
+//# sourceMappingURL=request.js.map
