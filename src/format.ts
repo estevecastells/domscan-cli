@@ -23,6 +23,8 @@ export function renderGeneralHelp(version: string): string {
     '  --header <name=value>        Add a custom request header',
     '  --raw                        Print the raw response body',
     '  --compact                    Print JSON on a single line',
+    '  --output <file>              Save a successful response body to a file',
+    '  --force                      Allow --output to replace an existing file',
     '  --debug                      Print request diagnostics to stderr',
     '  -h, --help                   Show help',
     '  -v, --version                Show version',
@@ -32,6 +34,7 @@ export function renderGeneralHelp(version: string): string {
     '  domscan --local get-open-api-spec',
     '  domscan check-domain-availability --name acme --tlds com,io',
     '  domscan call /v1/status --query name=acme --query tlds=com,io',
+    '  domscan get-api-batch-results --job-id job_123 --format csv --output results.csv',
     '  domscan docs get-domain-health',
   ].join('\n');
 }
