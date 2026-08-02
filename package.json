@@ -1,6 +1,6 @@
 {
   "name": "domscan-cli",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Official CLI for the DomScan API",
   "type": "module",
   "bin": {
@@ -19,6 +19,13 @@
     "cli"
   ],
   "homepage": "https://domscan.net",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/estevecastells/domscan-cli.git"
+  },
+  "bugs": {
+    "url": "https://github.com/estevecastells/domscan-cli/issues"
+  },
   "license": "MIT",
   "engines": {
     "node": ">=18.18"
@@ -29,11 +36,13 @@
   "scripts": {
     "clean": "rm -rf dist",
     "build": "tsc -p tsconfig.json",
-    "prepublishOnly": "npm run clean && npm run build",
+    "test": "vitest run",
+    "prepublishOnly": "npm run clean && npm run build && npm test",
     "pack": "npm pack"
   },
   "devDependencies": {
     "@types/node": "^24.7.2",
-    "typescript": "^5.4.0"
+    "typescript": "^5.4.0",
+    "vitest": "^3.2.4"
   }
 }

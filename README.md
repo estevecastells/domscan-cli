@@ -2,10 +2,18 @@
 
 Official command-line client for the [DomScan API](https://domscan.net).
 
+Requires Node.js 18.18 or newer.
+
 ## Install
 
 ```bash
 npm install -g https://github.com/estevecastells/domscan-cli/releases/latest/download/domscan-cli.tgz
+```
+
+Run the same command to upgrade, then confirm the installed version:
+
+```bash
+domscan --version
 ```
 
 ## Quick Start
@@ -14,7 +22,7 @@ npm install -g https://github.com/estevecastells/domscan-cli/releases/latest/dow
 # Show all API operations from the live OpenAPI spec
 domscan list
 
-# Target a local DomScan Worker
+# Target a local DomScan server
 domscan --local get-open-api-spec
 
 # Call an authenticated API operation
@@ -57,3 +65,24 @@ domscan docs get-domain-health
 domscan get-tld-detail --tld io
 domscan call /v1/prices/bulk --method POST --body '{"tlds":["com","io"]}'
 ```
+
+## Output
+
+JSON responses are formatted for the terminal by default. Use `--compact` for one-line JSON or `--raw` to print the response body unchanged.
+
+Save successful responses, including CSV batch downloads, directly to a file:
+
+```bash
+domscan get-api-batch-results \
+  --job-id job_123 \
+  --format csv \
+  --output results.csv
+```
+
+Existing files are protected. Add `--force` only when you intend to replace the output file.
+
+## Resources
+
+- [API documentation](https://domscan.net/docs)
+- [CLI releases](https://github.com/estevecastells/domscan-cli/releases)
+- [Issues](https://github.com/estevecastells/domscan-cli/issues)

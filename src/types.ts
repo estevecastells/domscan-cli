@@ -79,4 +79,6 @@ export interface GlobalOptions {
   raw: boolean;
   compact: boolean;
   debug: boolean;
+  outputPath?: string;
+  force: boolean;
 }

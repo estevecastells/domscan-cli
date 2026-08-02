@@ -1,4 +1,6 @@
-import { getFlagValues, getLastFlagValue, hasFlag, parseArgv } from './args.js';
+import { access, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { FLAG_NEGATED, FLAG_PRESENT, getFlagValues, getLastFlagValue, hasFlag, parseArgv } from './args.js';
 import { formatResponseBody, renderGeneralHelp, renderOperationHelp, renderOperationList } from './format.js';
 import { fetchOpenApiSpec, buildOperationIndex, findOperation } from './openapi.js';
 import { getPackageVersion } from './package-info.js';
@@ -60,11 +62,31 @@ export async function runCli(argv, runtime = {}) {
         writeLine(stdout, renderOperationHelp(operation));
         return 0;
     }
+    const outputDestination = options.outputPath
+        ? path.resolve(cwd(), options.outputPath)
+        : undefined;
+    if (outputDestination && !options.force) {
+        await assertOutputDoesNotExist(outputDestination);
+    }
     const prepared = await prepareRequest(command, parsed.positionals.slice(1), parsed.flags, options, fetchImpl, cwd);
     if (options.debug) {
         logRequest(stderr, prepared.url, prepared.init);
     }
     const response = await fetchImpl(prepared.url, prepared.init);
+    if (response.ok && outputDestination) {
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        try {
+            await writeFile(outputDestination, bytes, { flag: options.force ? 'w' : 'wx' });
+        }
+        catch (error) {
+            if (isNodeError(error) && error.code === 'EEXIST') {
+                throw outputExistsError(outputDestination);
+            }
+            throw error;
+        }
+        writeLine(stdout, `Saved ${bytes.byteLength} bytes to ${outputDestination}`);
+        return 0;
+    }
     const body = await response.text();
     const formatted = options.raw ? body : formatResponseBody(body, response.headers.get('content-type'), options.compact);
     if (response.ok) {
@@ -105,6 +127,14 @@ function buildGlobalOptions(flags, env) {
     if (apiKey && !hasAuthHeader(headers)) {
         headers.set('authorization', `Bearer ${apiKey}`);
     }
+    const outputPath = getLastFlagValue(flags, 'output');
+    if (outputPath === FLAG_PRESENT || outputPath === FLAG_NEGATED) {
+        throw new Error('--output expects a file path');
+    }
+    const force = hasFlag(flags, 'force');
+    if (force && !outputPath) {
+        throw new Error('--force can only be used with --output');
+    }
     return {
         baseUrl,
         apiKey,
@@ -112,6 +142,8 @@ function buildGlobalOptions(flags, env) {
         raw: hasFlag(flags, 'raw'),
         compact: hasFlag(flags, 'compact'),
         debug: hasFlag(flags, 'debug'),
+        outputPath,
+        force,
     };
 }
 async function prepareRequest(command, commandArgs, flags, options, fetchImpl, cwd) {
@@ -190,6 +222,24 @@ function writeLine(writer, text) {
     else {
         writer(`${text}\n`);
     }
+}
+function isNodeError(error) {
+    return error instanceof Error && 'code' in error;
+}
+async function assertOutputDoesNotExist(destination) {
+    try {
+        await access(destination);
+    }
+    catch (error) {
+        if (isNodeError(error) && error.code === 'ENOENT') {
+            return;
+        }
+        throw error;
+    }
+    throw outputExistsError(destination);
+}
+function outputExistsError(destination) {
+    return new Error(`Output file already exists: ${destination}. Pass --force to replace it.`);
 }
 export * from './args.js';
 export * from './openapi.js';

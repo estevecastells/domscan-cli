@@ -19,6 +19,8 @@ export const GLOBAL_FLAG_NAMES = [
   'raw',
   'compact',
   'debug',
+  'output',
+  'force',
 ];
 
 const BOOLEAN_FLAG_NAMES = new Set([
@@ -29,6 +31,7 @@ const BOOLEAN_FLAG_NAMES = new Set([
   'raw',
   'compact',
   'debug',
+  'force',
 ]);
 
 export function parseArgv(argv: string[]): ParsedArgv {
