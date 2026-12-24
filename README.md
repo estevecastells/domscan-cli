@@ -86,3 +86,10 @@ Existing files are protected. Add `--force` only when you intend to replace the 
 - [API documentation](https://domscan.net/docs)
 - [CLI releases](https://github.com/estevecastells/domscan-cli/releases)
 - [Issues](https://github.com/estevecastells/domscan-cli/issues)
+
+## Related DomScan repositories
+
+- **[domscan-mcp](https://github.com/estevecastells/domscan-mcp)** — Hosted MCP server wrapper for Claude, Cursor, VS Code, Codex and other AI agents
+- **[domscan-sdk](https://github.com/estevecastells/domscan-sdk)** — Official DomScan API SDKs for Node.js, Python, Go, Ruby, PHP, Java, C#, Kotlin, Swift and Rust
+- **[whois-parser-next](https://github.com/estevecastells/whois-parser-next)** — Community-maintained Ruby WHOIS parser sponsored by DomScan
+- **[awesome-domain-intelligence](https://github.com/estevecastells/awesome-domain-intelligence)** — Curated list of tools, APIs and datasets for DNS, WHOIS/RDAP, SSL and brand protection
