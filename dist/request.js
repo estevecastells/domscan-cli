@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { FLAG_NEGATED, FLAG_PRESENT, GLOBAL_FLAG_NAMES, getFlagValues, getLastFlagValue } from './args.js';
+import { FLAG_NEGATED, FLAG_PRESENT, GLOBAL_FLAG_NAMES, getFlagValues, getRequiredFlagValue } from './args.js';
 import { ensureTrailingSlash, normalizeLookupToken } from './strings.js';
 export function buildOperationRequest(operation, flags, options, runtime) {
     const usedFlags = new Set();
@@ -33,8 +33,8 @@ export function buildOperationRequest(operation, flags, options, runtime) {
         method: operation.method,
         headers: new Headers(options.headers),
     };
-    const bodyOverride = getLastFlagValue(flags, 'body');
-    const bodyFile = getLastFlagValue(flags, 'body-file');
+    const bodyOverride = getRequiredFlagValue(flags, 'body', '--body expects a JSON payload');
+    const bodyFile = getRequiredFlagValue(flags, 'body-file', '--body-file expects a file path');
     if (bodyOverride && bodyFile) {
         throw new Error('Use either --body or --body-file, not both');
     }
@@ -96,17 +96,20 @@ export function buildGenericRequest(pathOrUrl, flags, options, runtime) {
         const [name, value] = parsePair(pair, '--query');
         url.searchParams.set(name, value);
     }
-    const bodyOverride = getLastFlagValue(flags, 'body');
-    const bodyFile = getLastFlagValue(flags, 'body-file');
+    const bodyOverride = getRequiredFlagValue(flags, 'body', '--body expects a JSON payload');
+    const bodyFile = getRequiredFlagValue(flags, 'body-file', '--body-file expects a file path');
     const dataPairs = getFlagValues(flags, 'data');
+    if (bodyOverride && bodyFile) {
+        throw new Error('Use either --body or --body-file, not both');
+    }
     if ((bodyOverride || bodyFile) && dataPairs.length > 0) {
         throw new Error('Use either --body/--body-file or --data, not both');
     }
-    const methodFlag = getLastFlagValue(flags, 'method');
+    const methodFlag = getRequiredFlagValue(flags, 'method', '--method expects an HTTP method');
     if (methodFlag) {
         usedFlags.add('method');
     }
-    let method = methodFlag?.toUpperCase();
+    let method = methodFlag?.trim().toUpperCase();
     if (!method) {
         method = bodyOverride || bodyFile || dataPairs.length > 0 ? 'POST' : 'GET';
     }
@@ -200,8 +203,14 @@ function expandArrayValue(value, items, label, cwd) {
         .map((entry) => coerceScalar(entry, items?.type ?? 'string', items, label));
 }
 function coerceParsedValue(value, schema, label) {
-    if (schema?.type === 'number' || schema?.type === 'integer') {
-        if (typeof value !== 'number') {
+    if (schema?.type === 'integer') {
+        if (typeof value !== 'number' || !Number.isInteger(value)) {
+            throw new Error(`${label} array entries must be integers`);
+        }
+        return value;
+    }
+    if (schema?.type === 'number') {
+        if (typeof value !== 'number' || !Number.isFinite(value)) {
             throw new Error(`${label} array entries must be numbers`);
         }
         return value;
@@ -231,16 +240,24 @@ function coerceScalar(value, targetType, schema, label) {
             return parsed;
         }
         case 'integer': {
-            const parsed = Number.parseInt(value, 10);
-            if (Number.isNaN(parsed)) {
+            const trimmed = value.trim();
+            if (!/^[+-]?\d+$/.test(trimmed)) {
+                throw new Error(`${label} must be an integer`);
+            }
+            const parsed = Number(trimmed);
+            if (!Number.isSafeInteger(parsed)) {
                 throw new Error(`${label} must be an integer`);
             }
             validateEnum(parsed, schema, label);
             return parsed;
         }
         case 'number': {
-            const parsed = Number(value);
-            if (Number.isNaN(parsed)) {
+            const trimmed = value.trim();
+            if (trimmed.length === 0) {
+                throw new Error(`${label} must be a number`);
+            }
+            const parsed = Number(trimmed);
+            if (!Number.isFinite(parsed)) {
                 throw new Error(`${label} must be a number`);
             }
             validateEnum(parsed, schema, label);

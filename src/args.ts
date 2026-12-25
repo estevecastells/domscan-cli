@@ -89,7 +89,53 @@ export function parseArgv(argv: string[]): ParsedArgv {
 }
 
 export function hasFlag(flags: Map<string, string[]>, ...names: string[]): boolean {
-  return names.some((name) => flags.has(name));
+  const value = getLastFlagValue(flags, ...names);
+  if (value === undefined) {
+    return false;
+  }
+
+  return parseBooleanFlagValue(value, `--${names[0]}`);
+}
+
+export function isFlagSentinel(value: string): boolean {
+  return value === FLAG_PRESENT || value === FLAG_NEGATED;
+}
+
+export function getRequiredFlagValue(
+  flags: Map<string, string[]>,
+  name: string,
+  errorMessage: string,
+): string | undefined {
+  const value = getLastFlagValue(flags, name);
+  if (value === undefined) {
+    return undefined;
+  }
+
+  if (isFlagSentinel(value) || value.trim().length === 0) {
+    throw new Error(errorMessage);
+  }
+
+  return value;
+}
+
+function parseBooleanFlagValue(value: string, label: string): boolean {
+  if (value === FLAG_PRESENT) {
+    return true;
+  }
+
+  if (value === FLAG_NEGATED) {
+    return false;
+  }
+
+  const normalized = value.toLowerCase();
+  if (['true', '1', 'yes', 'y', 'on'].includes(normalized)) {
+    return true;
+  }
+  if (['false', '0', 'no', 'n', 'off'].includes(normalized)) {
+    return false;
+  }
+
+  throw new Error(`${label} must be a boolean`);
 }
 
 export function getFlagValues(flags: Map<string, string[]>, ...names: string[]): string[] {
