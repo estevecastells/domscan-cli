@@ -151,9 +151,12 @@ function buildGlobalOptions(flags: Map<string, string[]>, env: NodeJS.ProcessEnv
     headers.set(name, value);
   }
 
-  const apiKey = getLastFlagValue(flags, 'api-key') ?? env.DOMSCAN_API_KEY;
+  const explicitApiKey = getLastFlagValue(flags, 'api-key');
+  const apiKey = explicitApiKey ?? env.DOMSCAN_API_KEY;
+  let ambientAuth = false;
   if (apiKey && !hasAuthHeader(headers)) {
     headers.set('authorization', `Bearer ${apiKey}`);
+    ambientAuth = explicitApiKey === undefined;
   }
 
   const outputPath = getLastFlagValue(flags, 'output');
@@ -169,6 +172,7 @@ function buildGlobalOptions(flags: Map<string, string[]>, env: NodeJS.ProcessEnv
   return {
     baseUrl,
     apiKey,
+    ambientAuth,
     headers,
     raw: hasFlag(flags, 'raw'),
     compact: hasFlag(flags, 'compact'),
@@ -259,25 +263,72 @@ function isBuiltInCommand(command: string): boolean {
   return ['help', 'list', 'docs', 'call'].some((builtIn) => normalizeLookupToken(builtIn) === normalized);
 }
 
+const SENSITIVE_HEADER_NAMES = new Set([
+  'authorization',
+  'proxy-authorization',
+  'x-api-key',
+  'api-key',
+  'cookie',
+]);
+
 function logRequest(
   stderr: (text: string) => void,
   url: string,
   init: RequestInit,
 ): void {
-  writeLine(stderr, `> ${init.method ?? 'GET'} ${url}`);
+  writeLine(stderr, `> ${init.method ?? 'GET'} ${sanitizeUrlForLog(url)}`);
 
   const headers = new Headers(init.headers);
-  if (headers.has('authorization')) {
-    headers.set('authorization', 'Bearer ***');
-  }
-
   headers.forEach((value, name) => {
-    writeLine(stderr, `> ${name}: ${value}`);
+    writeLine(stderr, `> ${name}: ${sanitizeHeaderForLog(name, value)}`);
   });
 
   if (typeof init.body === 'string' && init.body.length > 0) {
     writeLine(stderr, `> body: ${init.body}`);
   }
+}
+
+function sanitizeUrlForLog(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.username || parsed.password) {
+      if (parsed.username) {
+        parsed.username = '***';
+      }
+      if (parsed.password) {
+        parsed.password = '***';
+      }
+      return parsed.toString();
+    }
+  } catch {
+    // Fall through to raw URL if not parseable.
+  }
+
+  return rawUrl;
+}
+
+function sanitizeHeaderForLog(name: string, value: string): string {
+  const lower = name.toLowerCase();
+  if (!isSensitiveHeader(lower)) {
+    return value;
+  }
+
+  if (lower === 'authorization' || lower === 'proxy-authorization') {
+    const schemeMatch = /^([A-Za-z0-9!#$%&'*+.^_`|~-]+)\s+/.exec(value);
+    if (schemeMatch) {
+      return `${schemeMatch[1]} ***`;
+    }
+  }
+
+  return '***';
+}
+
+function isSensitiveHeader(lowerName: string): boolean {
+  return (
+    SENSITIVE_HEADER_NAMES.has(lowerName) ||
+    lowerName.endsWith('-api-key') ||
+    lowerName.endsWith('-token')
+  );
 }
 
 function writeLine(writer: (text: string) => void, text: string): void {
