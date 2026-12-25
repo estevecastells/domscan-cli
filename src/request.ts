@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { FLAG_NEGATED, FLAG_PRESENT, GLOBAL_FLAG_NAMES, getFlagValues, getLastFlagValue } from './args.js';
-import { normalizeLookupToken } from './strings.js';
+import { ensureTrailingSlash, normalizeLookupToken } from './strings.js';
 import type { CliRuntime, GlobalOptions, JsonSchema, OpenApiParameter, OperationDescriptor } from './types.js';
 
 interface PreparedRequest {
@@ -25,10 +25,17 @@ export function buildOperationRequest(
       throw new Error(`Missing required path parameter --${toFlagName(parameter.name)}`);
     }
 
-    path = path.replace(`{${parameter.name}}`, encodeURIComponent(String(value)));
+    const stringValue = String(value);
+    if (stringValue === '.' || stringValue === '..') {
+      throw new Error(`Invalid path parameter --${toFlagName(parameter.name)}: "." and ".." are not allowed`);
+    }
+
+    const encoded = encodeURIComponent(stringValue);
+    path = path.replaceAll(`{${parameter.name}}`, () => encoded);
   }
 
-  const url = new URL(path, options.baseUrl);
+  const base = parseBaseUrl(options.baseUrl);
+  const url = resolveRelativeUrl(path, base, `operation ${operation.command}`);
   for (const parameter of operation.parameters.filter((item) => item.in === 'query')) {
     const value = getFieldValue(parameter.name, flags, usedFlags, parameter.schema, runtime.cwd());
     if (value === undefined) {
@@ -97,7 +104,24 @@ export function buildGenericRequest(
   runtime: Required<Pick<CliRuntime, 'cwd'>>,
 ): PreparedRequest {
   const usedFlags = new Set<string>();
-  const url = looksLikeUrl(pathOrUrl) ? new URL(pathOrUrl) : new URL(pathOrUrl, options.baseUrl);
+  const trimmedTarget = pathOrUrl.trim();
+  if (!trimmedTarget) {
+    throw new Error('call expects a path or full URL');
+  }
+
+  const base = parseBaseUrl(options.baseUrl);
+  let url: URL;
+
+  if (looksLikeUrl(trimmedTarget)) {
+    url = new URL(trimmedTarget);
+    assertHttpProtocol(url, pathOrUrl);
+  } else if (hasUrlScheme(trimmedTarget)) {
+    const candidate = new URL(trimmedTarget);
+    assertHttpProtocol(candidate, pathOrUrl);
+    url = candidate;
+  } else {
+    url = resolveRelativeUrl(trimmedTarget, base, 'call target');
+  }
 
   const queryPairs = getFlagValues(flags, 'query');
   for (const pair of queryPairs) {
@@ -124,9 +148,14 @@ export function buildGenericRequest(
     method = bodyOverride || bodyFile || dataPairs.length > 0 ? 'POST' : 'GET';
   }
 
+  const headers = new Headers(options.headers);
+  if (options.ambientAuth && url.origin !== base.origin) {
+    headers.delete('authorization');
+  }
+
   const requestInit: RequestInit = {
     method,
-    headers: new Headers(options.headers),
+    headers,
   };
 
   if (bodyOverride || bodyFile) {
@@ -422,5 +451,48 @@ function toFlagName(value: string): string {
 }
 
 function looksLikeUrl(value: string): boolean {
-  return /^https?:\/\//.test(value);
+  return /^https?:\/\//i.test(value);
+}
+
+function hasUrlScheme(value: string): boolean {
+  return /^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(value);
+}
+
+function parseBaseUrl(baseUrl: string): URL {
+  const url = new URL(baseUrl);
+  assertHttpProtocol(url, baseUrl);
+  url.pathname = ensureTrailingSlash(url.pathname);
+  url.search = '';
+  url.hash = '';
+  return url;
+}
+
+function assertHttpProtocol(url: URL, rawInput: string): void {
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error(
+      `Unsupported URL protocol "${url.protocol}" in "${rawInput}". Only http: and https: are supported.`,
+    );
+  }
+}
+
+function resolveRelativeUrl(path: string, base: URL, label: string): URL {
+  const trimmed = path.trim();
+
+  if (/^[/\\]{2}/.test(trimmed)) {
+    throw new Error(`Protocol-relative URLs are not allowed in ${label}: "${path}"`);
+  }
+
+  if (hasUrlScheme(trimmed)) {
+    throw new Error(`Full URLs are not allowed in ${label}: "${path}"`);
+  }
+
+  const relativePath = trimmed.startsWith('/') ? trimmed.slice(1) : trimmed;
+  const resolved = new URL(relativePath, base);
+  assertHttpProtocol(resolved, path);
+
+  if (resolved.origin !== base.origin || !resolved.pathname.startsWith(base.pathname)) {
+    throw new Error(`Resolved path "${path}" escapes base URL "${base.toString()}"`);
+  }
+
+  return resolved;
 }

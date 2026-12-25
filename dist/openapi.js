@@ -1,7 +1,14 @@
 import { ensureTrailingSlash, normalizeLookupToken, toKebabCase } from './strings.js';
 const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 export async function fetchOpenApiSpec(baseUrl, fetchImpl) {
-    const specUrl = new URL('v1/openapi.json', ensureTrailingSlash(baseUrl));
+    const base = new URL(baseUrl);
+    if (base.protocol !== 'http:' && base.protocol !== 'https:') {
+        throw new Error(`Unsupported URL protocol "${base.protocol}" in "${baseUrl}". Only http: and https: are supported.`);
+    }
+    base.pathname = ensureTrailingSlash(base.pathname);
+    base.search = '';
+    base.hash = '';
+    const specUrl = new URL('v1/openapi.json', base);
     const response = await fetchImpl(specUrl, {
         headers: {
             accept: 'application/json',

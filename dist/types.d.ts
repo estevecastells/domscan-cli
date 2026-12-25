@@ -67,6 +67,7 @@ export interface CliRuntime {
 export interface GlobalOptions {
     baseUrl: string;
     apiKey?: string;
+    ambientAuth?: boolean;
     headers: Headers;
     raw: boolean;
     compact: boolean;
