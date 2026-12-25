@@ -1,6 +1,6 @@
-import { access, writeFile } from 'node:fs/promises';
+import { lstat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { FLAG_NEGATED, FLAG_PRESENT, getFlagValues, getLastFlagValue, hasFlag, parseArgv } from './args.js';
+import { getFlagValues, getRequiredFlagValue, hasFlag, parseArgv } from './args.js';
 import { formatResponseBody, renderGeneralHelp, renderOperationHelp, renderOperationList } from './format.js';
 import { fetchOpenApiSpec, buildOperationIndex, findOperation } from './openapi.js';
 import { getPackageVersion } from './package-info.js';
@@ -48,8 +48,9 @@ export async function runCli(argv, runtime = {}) {
         return 0;
     }
     if (normalizeLookupToken(command) === normalizeLookupToken('list')) {
+        const searchFlag = getRequiredFlagValue(parsed.flags, 'search', '--search expects a search term');
         const spec = await fetchSpec(options.baseUrl, fetchImpl);
-        const searchTerm = commandArg ?? getLastFlagValue(parsed.flags, 'search');
+        const searchTerm = commandArg ?? searchFlag;
         writeLine(stdout, renderOperationList(buildOperationIndex(spec).operations, searchTerm));
         return 0;
     }
@@ -123,17 +124,14 @@ function buildGlobalOptions(flags, env) {
         }
         headers.set(name, value);
     }
-    const explicitApiKey = getLastFlagValue(flags, 'api-key');
+    const explicitApiKey = getRequiredFlagValue(flags, 'api-key', '--api-key expects a value');
     const apiKey = explicitApiKey ?? env.DOMSCAN_API_KEY;
     let ambientAuth = false;
     if (apiKey && !hasAuthHeader(headers)) {
         headers.set('authorization', `Bearer ${apiKey}`);
         ambientAuth = explicitApiKey === undefined;
     }
-    const outputPath = getLastFlagValue(flags, 'output');
-    if (outputPath === FLAG_PRESENT || outputPath === FLAG_NEGATED) {
-        throw new Error('--output expects a file path');
-    }
+    const outputPath = getRequiredFlagValue(flags, 'output', '--output expects a file path');
     const force = hasFlag(flags, 'force');
     if (force && !outputPath) {
         throw new Error('--force can only be used with --output');
@@ -194,13 +192,14 @@ async function fetchSpec(baseUrl, fetchImpl) {
     }
 }
 function resolveBaseUrl(flags, env) {
+    const explicitBaseUrl = getRequiredFlagValue(flags, 'base-url', '--base-url expects a URL');
     if (hasFlag(flags, 'local')) {
         return LOCAL_BASE_URL;
     }
     if (hasFlag(flags, 'prod')) {
         return PRODUCTION_BASE_URL;
     }
-    return getLastFlagValue(flags, 'base-url') ?? env.DOMSCAN_BASE_URL ?? PRODUCTION_BASE_URL;
+    return explicitBaseUrl ?? env.DOMSCAN_BASE_URL ?? PRODUCTION_BASE_URL;
 }
 function isBuiltInCommand(command) {
     const normalized = normalizeLookupToken(command);
@@ -272,7 +271,7 @@ function isNodeError(error) {
 }
 async function assertOutputDoesNotExist(destination) {
     try {
-        await access(destination);
+        await lstat(destination);
     }
     catch (error) {
         if (isNodeError(error) && error.code === 'ENOENT') {

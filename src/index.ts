@@ -1,7 +1,7 @@
-import { access, writeFile } from 'node:fs/promises';
+import { lstat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { FLAG_NEGATED, FLAG_PRESENT, GLOBAL_FLAG_NAMES, getFlagValues, getLastFlagValue, hasFlag, parseArgv } from './args.js';
+import { getFlagValues, getRequiredFlagValue, hasFlag, parseArgv } from './args.js';
 import { formatResponseBody, renderGeneralHelp, renderOperationHelp, renderOperationList } from './format.js';
 import { fetchOpenApiSpec, buildOperationIndex, findOperation } from './openapi.js';
 import { getPackageVersion } from './package-info.js';
@@ -62,8 +62,9 @@ export async function runCli(argv: string[], runtime: CliRuntime = {}): Promise<
   }
 
   if (normalizeLookupToken(command) === normalizeLookupToken('list')) {
+    const searchFlag = getRequiredFlagValue(parsed.flags, 'search', '--search expects a search term');
     const spec = await fetchSpec(options.baseUrl, fetchImpl);
-    const searchTerm = commandArg ?? getLastFlagValue(parsed.flags, 'search');
+    const searchTerm = commandArg ?? searchFlag;
     writeLine(stdout, renderOperationList(buildOperationIndex(spec).operations, searchTerm));
     return 0;
   }
@@ -151,7 +152,7 @@ function buildGlobalOptions(flags: Map<string, string[]>, env: NodeJS.ProcessEnv
     headers.set(name, value);
   }
 
-  const explicitApiKey = getLastFlagValue(flags, 'api-key');
+  const explicitApiKey = getRequiredFlagValue(flags, 'api-key', '--api-key expects a value');
   const apiKey = explicitApiKey ?? env.DOMSCAN_API_KEY;
   let ambientAuth = false;
   if (apiKey && !hasAuthHeader(headers)) {
@@ -159,10 +160,7 @@ function buildGlobalOptions(flags: Map<string, string[]>, env: NodeJS.ProcessEnv
     ambientAuth = explicitApiKey === undefined;
   }
 
-  const outputPath = getLastFlagValue(flags, 'output');
-  if (outputPath === FLAG_PRESENT || outputPath === FLAG_NEGATED) {
-    throw new Error('--output expects a file path');
-  }
+  const outputPath = getRequiredFlagValue(flags, 'output', '--output expects a file path');
 
   const force = hasFlag(flags, 'force');
   if (force && !outputPath) {
@@ -248,6 +246,7 @@ async function fetchSpec(baseUrl: string, fetchImpl: typeof fetch) {
 }
 
 function resolveBaseUrl(flags: Map<string, string[]>, env: NodeJS.ProcessEnv): string {
+  const explicitBaseUrl = getRequiredFlagValue(flags, 'base-url', '--base-url expects a URL');
   if (hasFlag(flags, 'local')) {
     return LOCAL_BASE_URL;
   }
@@ -255,7 +254,7 @@ function resolveBaseUrl(flags: Map<string, string[]>, env: NodeJS.ProcessEnv): s
     return PRODUCTION_BASE_URL;
   }
 
-  return getLastFlagValue(flags, 'base-url') ?? env.DOMSCAN_BASE_URL ?? PRODUCTION_BASE_URL;
+  return explicitBaseUrl ?? env.DOMSCAN_BASE_URL ?? PRODUCTION_BASE_URL;
 }
 
 function isBuiltInCommand(command: string): boolean {
@@ -345,7 +344,7 @@ function isNodeError(error: unknown): error is NodeJS.ErrnoException {
 
 async function assertOutputDoesNotExist(destination: string): Promise<void> {
   try {
-    await access(destination);
+    await lstat(destination);
   } catch (error) {
     if (isNodeError(error) && error.code === 'ENOENT') {
       return;

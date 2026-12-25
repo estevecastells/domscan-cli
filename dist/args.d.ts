@@ -4,5 +4,7 @@ export declare const FLAG_NEGATED = "__domscan_flag_negated__";
 export declare const GLOBAL_FLAG_NAMES: string[];
 export declare function parseArgv(argv: string[]): ParsedArgv;
 export declare function hasFlag(flags: Map<string, string[]>, ...names: string[]): boolean;
+export declare function isFlagSentinel(value: string): boolean;
+export declare function getRequiredFlagValue(flags: Map<string, string[]>, name: string, errorMessage: string): string | undefined;
 export declare function getFlagValues(flags: Map<string, string[]>, ...names: string[]): string[];
 export declare function getLastFlagValue(flags: Map<string, string[]>, ...names: string[]): string | undefined;
